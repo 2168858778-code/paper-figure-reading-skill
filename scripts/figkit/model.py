@@ -42,7 +42,8 @@ def normalise(raw: dict[str, Any]) -> dict[str, Any]:
                     "scale": (a.get("scale") or "linear").strip().lower(),
                     "min": a.get("min"), "max": a.get("max"),
                     "spacing": a.get("spacing"),
-                    "zero_baseline": bool(a.get("zero_baseline"))}
+                    "zero_baseline": bool(a.get("zero_baseline")),
+                    "calibration": _calibration(a.get("calibration"))}
                    for i, a in enumerate(raw.get("axes") or [], 1)]
     out["series"] = [{"id": str(s.get("id") or f"s{i}"),
                       "panel": str(s.get("panel") or ""),
@@ -53,7 +54,12 @@ def normalise(raw: dict[str, Any]) -> dict[str, Any]:
                       "errorbar": (s.get("errorbar") or "none").strip().lower(),
                       "n": s.get("n"),
                       "points": [{"x": p.get("x"), "y": p.get("y"),
-                                  "low": p.get("low"), "high": p.get("high")}
+                                  "low": p.get("low"), "high": p.get("high"),
+                                  "px": ([float(p["px"][0]), float(p["px"][1])]
+                                         if isinstance(p.get("px"), (list, tuple))
+                                         and len(p["px"]) == 2
+                                         and all(isinstance(z, (int, float)) for z in p["px"])
+                                         else None)}
                                  for p in (s.get("points") or [])]}
                      for i, s in enumerate(raw.get("series") or [], 1)]
     out["peaks"] = [{"id": str(p.get("id") or f"pk{i}"),
@@ -90,6 +96,43 @@ def scaffold(title: str = "") -> dict[str, Any]:
         "readings": [{"id": "r1", "text": "", "kind": "direct", "series": ["s1"],
                       "numbers": [], "missing": ""}],
     })
+
+
+def _calibration(raw: Any) -> dict | None:
+    """`{pairs: [[pixel, value], …]}` normalised, or None.
+
+    A pair states that a known axis value sits at a known pixel coordinate. Two pairs fix the
+    mapping; more pairs let the spacing be checked.
+    """
+    if not isinstance(raw, dict):
+        return None
+    pairs = []
+    for item in raw.get("pairs") or []:
+        if (isinstance(item, (list, tuple)) and len(item) == 2
+                and all(isinstance(x, (int, float)) for x in item)):
+            pairs.append([float(item[0]), float(item[1])])
+    if len(pairs) < 2:
+        return None
+    return {"pairs": pairs, "note": (raw.get("note") or "").strip()}
+
+
+def value_at(axis: dict, px: float) -> float | None:
+    """Invert the calibration: pixel -> axis value, honouring a log axis."""
+    cal = axis.get("calibration")
+    if not cal:
+        return None
+    pairs = cal["pairs"]
+    p0, v0 = pairs[0]
+    p1, v1 = pairs[1]
+    if p1 == p0:
+        return None
+    frac = (px - p0) / (p1 - p0)
+    if axis["scale"] == "log":
+        if v0 <= 0 or v1 <= 0:
+            return None
+        import math
+        return 10 ** (math.log10(v0) + frac * (math.log10(v1) - math.log10(v0)))
+    return v0 + frac * (v1 - v0)
 
 
 def axis_of(doc: dict[str, Any], axis_id: str) -> dict | None:

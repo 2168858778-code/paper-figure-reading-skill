@@ -61,6 +61,8 @@ def main() -> int:
           "the reading kinds are off")
     check(s["units"] == ["K", "mV"], f"units {s['units']}")
     check(s["precision"] == {"ax1": 1, "ax2": 1}, f"precision {s['precision']}")
+    check(s["calibrated_axes"] == 2, f"{s['calibrated_axes']} calibrated axes")
+    check(s["points_with_px"] == 8, f"{s['points_with_px']} points carry a pixel")
 
     rc, o = run(["export", out])
     for f in ("DATA.tsv", "AXES.md", "ELEMENTS.md", "READINGS.md", "plot.svg", "QA.md"):

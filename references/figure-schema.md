@@ -21,6 +21,31 @@
 | `spacing` | number | ✔ | the tick spacing; `(max − min) / spacing` must be a whole number |
 | `zero_baseline` | bool | | false means the axis is truncated — worth saying for a bar chart |
 
+## The optional pixel layer
+
+An axis may carry a calibration, and a point may carry its pixel position:
+
+```jsonc
+{"id": "ax1", "role": "x", ..., 
+ "calibration": {"pairs": [[44, 280], [404, 340]],
+                 "note": "left spine x=44 at 280 K, right x=404 at 340 K"}}
+
+{"x": 300, "y": 3.6, "px": [164, 101.6], "low": 3.4, "high": 3.8}
+```
+
+`pairs` states that a known axis value sits at a known pixel coordinate. Two pairs fix the
+mapping; a third lets the spacing be checked. The verifier then:
+
+* requires the pairs to move monotonically and not repeat a pixel or a value;
+* requires the covered values to span the declared `min`–`max` (within 1%);
+* on a log axis, rejects non-positive values and a non-log-spaced set of pairs;
+* inverts the mapping for every point that carries `px` and compares the result with the
+  declared value — a disagreement is `pixel_mismatch`.
+
+This is not OCR. The pixels come from the caller (anyone can read two tick positions); what
+the tool adds is the arithmetic that ties a value to its position, so a plausible-looking but
+misread number is caught.
+
 ## `series[]`
 
 | field | type | req | meaning |

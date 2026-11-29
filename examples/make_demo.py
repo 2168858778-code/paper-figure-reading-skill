@@ -34,13 +34,25 @@ def damage(fn) -> dict:
 
 
 def _log_linear(d):
-    d["axes"][0].update({"scale": "log", "min": 1, "max": 341})
+    """Log x axis, no calibration, and a reading that calls the relation linear."""
+    d["axes"][0].update({"scale": "log", "min": 1, "max": 341, "calibration": None})
+    for series in d["series"]:
+        for point in series["points"]:
+            point["px"] = None
     d["readings"][0].update({"text": "the residual is linear in temperature", "numbers": []})
 
 
 DAMAGE = {
     "point_outside_axis": (
         lambda d: d["series"][0]["points"][0].update({"y": 9.9}), "misread_axes"),
+    "pixel_value_mismatch": (
+        lambda d: d["series"][0]["points"][0].update({"px": [44, 40]}), "pixel_mismatch"),
+    "calibration_range_mismatch": (
+        lambda d: d["axes"][0]["calibration"].update({"pairs": [[44, 280], [404, 320]]}),
+        "pixel_mismatch"),
+    "calibration_not_monotone": (
+        lambda d: d["axes"][0]["calibration"].update(
+            {"pairs": [[44, 280], [404, 340], [200, 300]]}), "pixel_mismatch"),
     "log_axis_nonpositive": (
         lambda d: d["axes"][0].update({"scale": "log", "min": 0}), "misread_axes"),
     "axis_without_unit": (lambda d: d["axes"][1].update({"unit": ""}), "misread_axes"),

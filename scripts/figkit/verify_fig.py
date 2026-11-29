@@ -29,7 +29,8 @@ LINEAR = ("linear", "proportional", "线性", "正比")
 
 def run(doc: dict[str, Any]) -> dict[str, Any]:
     problems: dict[str, list[str]] = {k: [] for k in
-                                      ("axes", "elements", "claims", "extraction")}
+                                      ("axes", "elements", "claims", "extraction",
+                                       "pixels")}
     axes = {a["id"]: a for a in doc.get("axes") or []}
     series = {s["id"]: s for s in doc.get("series") or []}
     panels = set(doc["meta"].get("panels") or [])
@@ -77,6 +78,71 @@ def run(doc: dict[str, Any]) -> dict[str, Any]:
                         problems["axes"].append(
                             f"{s['id']}: {key}={v!r} lies outside {axis['id']} "
                             f"[{lo}, {hi}]")
+
+    # ---- 像素校准（可选层）----------------------------------------------- #
+    for a in doc.get("axes") or []:
+        cal = a.get("calibration")
+        if not cal:
+            continue
+        pairs = cal["pairs"]
+        pxs = [p for p, _v in pairs]
+        vals = [v for _p, v in pairs]
+        if len(set(pxs)) < len(pxs) or len(set(vals)) < len(vals):
+            problems["pixels"].append(
+                f"{a['id']}: a calibration pair repeats a pixel or a value")
+            continue
+        if a["scale"] == "log" and any(v <= 0 for v in vals):
+            problems["pixels"].append(
+                f"{a['id']}: a log axis is calibrated with a non-positive value")
+        dpx = [b - a0 for a0, b in zip(pxs, pxs[1:])]
+        dvl = [b - a0 for a0, b in zip(vals, vals[1:])]
+        if any(d == 0 for d in dpx):
+            problems["pixels"].append(f"{a['id']}: two calibration pairs share a pixel")
+        elif any(d0 * d1 < 0 for d0, d1 in zip(dpx, dpx[1:])) or \
+                any(d0 * d1 < 0 for d0, d1 in zip(dvl, dvl[1:])):
+            problems["pixels"].append(
+                f"{a['id']}: the calibration pairs do not move monotonically")
+        lo, hi = a.get("min"), a.get("max")
+        if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+            span = hi - lo or 1.0
+            cmin, cmax = min(vals), max(vals)
+            if abs((cmin - lo) / span) > 0.01 or abs((cmax - hi) / span) > 0.01:
+                problems["pixels"].append(
+                    f"{a['id']}: the calibration covers {cmin:g}-{cmax:g} but the axis is "
+                    f"declared {lo:g}-{hi:g}")
+            if a["scale"] == "log" and len(pairs) >= 3:
+                import math
+                slopes = [(math.log10(vals[i + 1]) - math.log10(vals[i])) / dpx[i]
+                          for i in range(len(dpx))]
+                if max(slopes) - min(slopes) > 0.03 * abs(sum(slopes) / len(slopes) or 1):
+                    problems["pixels"].append(
+                        f"{a['id']}: the log calibration pairs are not log-spaced")
+    for srs in doc.get("series") or []:
+        xa, ya = M.x_axis(doc, srs), M.y_axis(doc, srs)
+        if not xa or not ya:
+            continue
+        for k, point in enumerate(srs["points"], 1):
+            px = point.get("px")
+            if not px:
+                continue
+            for axis, key, coord in ((xa, "x", px[0]), (ya, "y", px[1])):
+                if not axis.get("calibration"):
+                    continue
+                expected = M.value_at(axis, coord)
+                if expected is None:
+                    continue
+                actual = point.get(key)
+                if not isinstance(actual, (int, float)):
+                    continue
+                lo, hi = axis.get("min"), axis.get("max")
+                tol = 0.015 * ((hi - lo) if isinstance(lo, (int, float))
+                               and isinstance(hi, (int, float)) else abs(expected) or 1)
+                if axis["scale"] == "log":
+                    tol = max(tol, 0.02 * abs(expected))
+                if abs(expected - actual) > tol:
+                    problems["pixels"].append(
+                        f"{srs['id']} point {k}: the pixel says {key}={expected:.3g} "
+                        f"({axis['unit']}) but the value is {actual:g}")
 
     # ---- 提得全 ---------------------------------------------------------- #
     for s in doc.get("series") or []:
@@ -224,6 +290,8 @@ def run(doc: dict[str, Any]) -> dict[str, Any]:
         "log_axes": sum(1 for a in axes.values() if a["scale"] == "log"),
         "units": sorted({a["unit"] for a in axes.values() if a["unit"]}),
         "precision": {a["id"]: M.precision(a["spacing"]) for a in axes.values()},
+        "calibrated_axes": sum(1 for a in axes.values() if a.get("calibration")),
+        "points_with_px": sum(1 for s in series.values() for p in s["points"] if p.get("px")),
         "problems": {k: len(v) for k, v in problems.items()},
     }
     summary["overall"] = _overall(summary)
@@ -235,6 +303,8 @@ def _overall(s: dict) -> str:
     p = s["problems"]
     if p["axes"]:
         return "misread_axes"
+    if p["pixels"]:
+        return "pixel_mismatch"
     if p["elements"]:
         return "incomplete_extraction"
     if p["claims"]:
@@ -253,6 +323,8 @@ def _checklist(problems: dict[str, list[str]]) -> list[dict]:
         "claims": "a direct reading must quote a value that exists; a difference needs a "
                   "significance marker",
         "extraction": "add the axis label, the caption and the unit so the data can be exported",
+        "pixels": "fix the calibration or the point: the pixel position and the declared value "
+                  "must agree",
     }
     out = []
     for kind, items in problems.items():
@@ -272,23 +344,27 @@ def _good() -> dict:
                  "panels": ["a"]},
         "axes": [{"id": "ax1", "role": "x", "label": "temperature", "unit": "K",
                   "scale": "linear", "min": 280, "max": 340, "spacing": 20,
-                  "zero_baseline": False},
+                  "zero_baseline": False,
+                  "calibration": {"pairs": [[44, 280], [404, 340]],
+                                  "note": "left spine x=44 at 280 K, right x=404 at 340 K"}},
                  {"id": "ax2", "role": "y", "label": "residual", "unit": "mV",
                   "scale": "linear", "min": 0, "max": 5, "spacing": 1,
-                  "zero_baseline": True}],
+                  "zero_baseline": True,
+                  "calibration": {"pairs": [[260, 0], [40, 5]],
+                                  "note": "bottom y=260 at 0 mV, top y=40 at 5 mV"}}],
         "series": [
             {"id": "s1", "panel": "a", "legend": "two-point correction", "kind": "line",
              "x_axis": "ax1", "y_axis": "ax2", "errorbar": "sd", "n": 3,
-             "points": [{"x": 280, "y": 4.1, "low": 3.9, "high": 4.3},
-                        {"x": 300, "y": 3.6, "low": 3.4, "high": 3.8},
-                        {"x": 320, "y": 3.3, "low": 3.1, "high": 3.5},
-                        {"x": 340, "y": 3.2, "low": 3.0, "high": 3.4}]},
+             "points": [{"x": 280, "y": 4.1, "px": [44, 79.6], "low": 3.9, "high": 4.3},
+                        {"x": 300, "y": 3.6, "px": [164, 101.6], "low": 3.4, "high": 3.8},
+                        {"x": 320, "y": 3.3, "px": [284, 114.8], "low": 3.1, "high": 3.5},
+                        {"x": 340, "y": 3.2, "px": [404, 119.2], "low": 3.0, "high": 3.4}]},
             {"id": "s2", "panel": "a", "legend": "single-point calibration", "kind": "line",
              "x_axis": "ax1", "y_axis": "ax2", "errorbar": "sd", "n": 3,
-             "points": [{"x": 280, "y": 4.4, "low": 4.2, "high": 4.6},
-                        {"x": 300, "y": 4.5, "low": 4.3, "high": 4.7},
-                        {"x": 320, "y": 4.6, "low": 4.4, "high": 4.8},
-                        {"x": 340, "y": 4.7, "low": 4.5, "high": 4.9}]},
+             "points": [{"x": 280, "y": 4.4, "px": [44, 66.4], "low": 4.2, "high": 4.6},
+                        {"x": 300, "y": 4.5, "px": [164, 62.0], "low": 4.3, "high": 4.7},
+                        {"x": 320, "y": 4.6, "px": [284, 57.6], "low": 4.4, "high": 4.8},
+                        {"x": 340, "y": 4.7, "px": [404, 53.2], "low": 4.5, "high": 4.9}]},
         ],
         "peaks": [{"id": "pk1", "series": "s1", "x": 280, "y": 4.1,
                    "label": "largest residual, 280 K"}],
@@ -307,6 +383,19 @@ def _good() -> dict:
     })
 
 
+def _log_axis_without_calibration(d):
+    """Turn the x axis log, drop its pixel calibration and say the relation is linear.
+
+    Without dropping the calibration the pixel check fires first: the old pairs no longer span
+    the new axis range, which is correct behaviour, but it is not the rule this case tests.
+    """
+    d["axes"][0].update({"scale": "log", "min": 1, "max": 341, "calibration": None})
+    for series in d["series"]:
+        for point in series["points"]:
+            point["px"] = None
+    d["readings"][0].update({"text": "the residual is linear in temperature", "numbers": []})
+
+
 def selftest() -> list[dict]:
     base = run(_good())
     out = [{"fault": "none", "expected": "pass", "got": base["summary"]["overall"],
@@ -320,6 +409,12 @@ def selftest() -> list[dict]:
     cases = [
         ("point_outside_axis", lambda d: d["series"][0]["points"][0].update({"y": 9.9}),
          "misread_axes"),
+        ("pixel_value_mismatch", lambda d: d["series"][0]["points"][0].update(
+            {"y": 4.1, "px": [44, 40]}), "pixel_mismatch"),
+        ("calibration_range_mismatch", lambda d: d["axes"][0]["calibration"].update(
+            {"pairs": [[44, 280], [404, 320]]}), "pixel_mismatch"),
+        ("calibration_not_monotone", lambda d: d["axes"][0]["calibration"].update(
+            {"pairs": [[44, 280], [404, 340], [200, 300]]}), "pixel_mismatch"),
         ("log_axis_nonpositive", lambda d: d["axes"][0].update(
             {"scale": "log", "min": 0}), "misread_axes"),
         ("axis_without_unit", lambda d: d["axes"][1].update({"unit": ""}), "misread_axes"),
@@ -338,10 +433,8 @@ def selftest() -> list[dict]:
             {"numbers": ["9.9"]}), "unsupported_claim"),
         ("difference_without_marker", lambda d: d.update({"significance": []}),
          "unsupported_claim"),
-        ("linear_reading_on_log_axis", lambda d: (
-            d["axes"][0].update({"scale": "log", "min": 1, "max": 341}),
-            d["readings"][0].update({"text": "the residual is linear in temperature",
-                                     "numbers": []})), "unsupported_claim"),
+        ("linear_reading_on_log_axis", _log_axis_without_calibration,
+         "unsupported_claim"),
         ("no_caption", lambda d: d["meta"].update({"caption": ""}), "unexportable"),
         ("no_readings", lambda d: d.update({"readings": []}), "unexportable"),
     ]

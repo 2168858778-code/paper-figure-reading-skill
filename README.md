@@ -96,6 +96,12 @@ Public: <https://github.com/2168858778-code/paper-figure-reading-skill>
 
 ## Change log
 
+* `1.1.0` — **pixel calibration**: an axis may declare `calibration.pairs` (`[pixel, value]`)
+  and a point may declare `px`; the verifier inverts the mapping and reports
+  `pixel_mismatch` when the value and the position disagree, when the pairs do not span the
+  declared range, when they are not monotone, or when a log axis is calibrated on a non-log
+  spacing. The self-test grew three pixel cases and the example six.
+
 * `1.0.0` — axis arithmetic with units and log rules, element completeness including peaks and
   significance panels, three-kind readings with number verification, precision from tick spacing,
   a data table and an SVG re-plot, a fixture with 14 damages, a 15-case self-test.

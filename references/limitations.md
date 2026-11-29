@@ -7,7 +7,7 @@ Visible at run time: `figure-qa.json` (`problems`), `AXES.md`, `QA.md`,
 
 | not done | consequence |
 |---|---|
-| **no pixel reading or OCR** | the numbers come from the caller; the skill checks whether they are consistent, not whether they are on the image |
+| **no pixel reading or OCR** | the pixels come from the caller; the skill checks that the declared value agrees with the declared pixel position, not that either matches the file |
 | no curve fitting beyond a least-squares slope helper | a trend claim is only checked for its kind, not fitted |
 | no unit conversion | `mV` and `V` are flagged as missing units, not converted |
 | no check that the caption matches the data | the caption is required, not verified |
@@ -31,6 +31,17 @@ Visible at run time: `figure-qa.json` (`problems`), `AXES.md`, `QA.md`,
 * `n` is checked for presence, not plausibility.
 * Panel ids are checked against `meta.panels`, but nothing verifies the panel letters on the
   image.
+
+## The pixel layer
+
+* The calibration is only as good as the two pairs: a wrong pair moves every point together,
+  so all points can agree with a wrong axis.
+* Point-level check tolerance is 1.5% of the axis span (2% on a log axis); a genuinely
+  imprecise reading can sit just inside it.
+* Nothing reads the image file. A `px` value invented by the caller is checked only against
+  the other numbers in the same file.
+* Anti-aliased marker centres, error-bar caps and multi-panel offset axes all shift the true
+  pixel, and every one of those shifts counts as a reading error.
 
 ## Claims
 
